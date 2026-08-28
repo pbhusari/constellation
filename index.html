@@ -110,21 +110,62 @@
     bottom: 1.75rem;
     display: flex;
     flex-direction: column;
-    gap: 0.35rem;
     background: color-mix(in srgb, var(--bg-panel) 88%, transparent);
     border: 1px solid var(--rule);
     border-radius: 3px;
-    padding: 0.85rem 0.9rem;
+    padding: 0.7rem 0.9rem;
     backdrop-filter: blur(6px);
     min-width: 15.5rem;
   }
 
   .legend-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
     font-size: 0.66rem;
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--muted-dim);
-    margin-bottom: 0.35rem;
+    background: none;
+    border: none;
+    padding: 0.15rem 0;
+    margin: 0;
+    width: 100%;
+    cursor: pointer;
+    font-family: inherit;
+  }
+
+  .legend-title:hover {
+    color: var(--muted);
+  }
+
+  .legend-title .chevron {
+    display: inline-block;
+    transition: transform 0.18s ease;
+    font-size: 0.7rem;
+    flex-shrink: 0;
+  }
+
+  .legend.collapsed .legend-title .chevron {
+    transform: rotate(-90deg);
+  }
+
+  .legend-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin-top: 0.35rem;
+    overflow: hidden;
+    max-height: 30rem;
+    opacity: 1;
+    transition: max-height 0.22s ease, opacity 0.16s ease, margin-top 0.22s ease;
+  }
+
+  .legend.collapsed .legend-body {
+    max-height: 0;
+    opacity: 0;
+    margin-top: 0;
   }
 
   .legend-item {
@@ -267,7 +308,11 @@
   </header>
 
   <div class="legend" id="legend">
-    <div class="legend-title">Area of the site</div>
+    <button type="button" class="legend-title" id="legendToggle" aria-expanded="true" aria-controls="legendBody">
+      <span>Area of the site</span>
+      <span class="chevron" aria-hidden="true">&#9660;</span>
+    </button>
+    <div class="legend-body" id="legendBody"></div>
   </div>
 
   <div class="tooltip" id="tooltip"></div>
@@ -471,6 +516,8 @@
 
   function buildLegend() {
     const legend = document.getElementById("legend");
+    const body = document.getElementById("legendBody");
+    const toggle = document.getElementById("legendToggle");
     const counts = {};
     for (const s of stories) counts[s.category] = (counts[s.category] || 0) + 1;
 
@@ -494,12 +541,23 @@
         }
         draw();
       });
-      legend.appendChild(btn);
+      body.appendChild(btn);
     }
     const hint = document.createElement("div");
     hint.className = "legend-hint";
     hint.textContent = "Click a category to hide it. Hover a dot for detail, click to open the discussion.";
-    legend.appendChild(hint);
+    body.appendChild(hint);
+
+    const STORAGE_KEY = "hn-topology-legend-collapsed";
+    function setCollapsed(collapsed) {
+      legend.classList.toggle("collapsed", collapsed);
+      toggle.setAttribute("aria-expanded", String(!collapsed));
+      try { localStorage.setItem(STORAGE_KEY, collapsed ? "1" : "0"); } catch (e) {}
+    }
+    let startCollapsed = false;
+    try { startCollapsed = localStorage.getItem(STORAGE_KEY) === "1"; } catch (e) {}
+    setCollapsed(startCollapsed);
+    toggle.addEventListener("click", () => setCollapsed(!legend.classList.contains("collapsed")));
   }
 
   function buildStats() {
