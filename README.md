@@ -1,5 +1,9 @@
 # constellation
 
+**Live:** [constellation-orpin.vercel.app](https://constellation-orpin.vercel.app)
+
+![Screenshot of the constellation map, showing HN stories as colored dots grouped by topic](./screenshot.png)
+
 A 2D map of the current Hacker News front page. Each dot is a story from the top ~90 on HN, positioned by a real sentence embedding of its title (`all-mpnet-base-v2`, 768 dims) reduced to two dimensions with t-SNE, so stories with similar meaning end up near each other regardless of shared words. Dot size is HN points; color is a topic area assigned by hand across eight categories.
 
 It's a static snapshot, not a live feed: the data was pulled once via the public Algolia and Firebase HN APIs and baked into the page. Re-run the pipeline to refresh it.
