@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="An interactive map of the current Hacker News front page, positioned by real sentence-embedding similarity of story titles.">
+<title>Front Page Topology</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0a0d13;
+    --bg-panel: #12151f;
+    --bg-panel-solid: #14171f;
+    --grid: #1b2029;
+    --ink: #e9ebf0;
+    --muted: #838ba0;
+    --muted-dim: #565d70;
+    --rule: #262b38;
+
+    --c-ai_models: #63c7ff;
+    --c-ai_industry: #ffb454;
+    --c-dev_tools: #7ee787;
+    --c-business: #ff7eb6;
+    --c-science: #b79cff;
+    --c-culture: #ffe066;
+    --c-politics: #ff6b6b;
+    --c-hardware: #4ddac4;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    overflow: hidden;
+  }
+
+  .stage {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+  }
+
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: crosshair;
+  }
+
+  header.hud {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    padding: 1.5rem 1.75rem;
+    pointer-events: none;
+  }
+
+  .hud-title {
+    pointer-events: auto;
+    max-width: 22rem;
+    background: radial-gradient(ellipse at top left, color-mix(in srgb, var(--bg) 78%, transparent) 60%, transparent 100%);
+    padding: 0.35rem 0.6rem 0.35rem 0;
+    margin: -0.35rem 0 0 -0.6rem;
+    border-radius: 4px;
+  }
+
+  h1 {
+    font-family: "Fraunces", Georgia, serif;
+    font-weight: 600;
+    font-size: 1.5rem;
+    letter-spacing: -0.01em;
+    margin: 0 0 0.2rem;
+  }
+
+  .hud-title .sub {
+    font-size: 0.74rem;
+    letter-spacing: 0.03em;
+    color: var(--muted);
+    max-width: 40ch;
+    line-height: 1.5;
+  }
+
+  .hud-stats {
+    pointer-events: auto;
+    text-align: right;
+    font-size: 0.72rem;
+    color: var(--muted);
+    line-height: 1.7;
+    letter-spacing: 0.02em;
+  }
+
+  .hud-stats b {
+    color: var(--ink);
+    font-weight: 500;
+  }
+
+  .legend {
+    position: absolute;
+    left: 1.75rem;
+    bottom: 1.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    background: color-mix(in srgb, var(--bg-panel) 88%, transparent);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 0.85rem 0.9rem;
+    backdrop-filter: blur(6px);
+    min-width: 15.5rem;
+  }
+
+  .legend-title {
+    font-size: 0.66rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted-dim);
+    margin-bottom: 0.35rem;
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.28rem 0.3rem;
+    border-radius: 2px;
+    cursor: pointer;
+    font-size: 0.76rem;
+    background: none;
+    border: none;
+    color: var(--ink);
+    text-align: left;
+    width: 100%;
+    transition: background 0.12s ease;
+  }
+
+  .legend-item:hover {
+    background: var(--grid);
+  }
+
+  .legend-item.dim {
+    color: var(--muted-dim);
+  }
+
+  .legend-swatch {
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .legend-count {
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+    font-size: 0.7rem;
+  }
+
+  .legend-item.dim .legend-count { color: var(--muted-dim); }
+
+  .legend-hint {
+    margin-top: 0.45rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--rule);
+    font-size: 0.65rem;
+    color: var(--muted-dim);
+    line-height: 1.5;
+  }
+
+  .tooltip {
+    position: absolute;
+    pointer-events: none;
+    max-width: 22rem;
+    background: var(--bg-panel-solid);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 0.7rem 0.85rem;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    opacity: 0;
+    transform: translateY(2px);
+    transition: opacity 0.1s ease;
+    z-index: 5;
+  }
+
+  .tooltip.visible {
+    opacity: 1;
+  }
+
+  .tooltip .t-cat {
+    font-size: 0.62rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    margin-bottom: 0.35rem;
+  }
+
+  .tooltip .t-title {
+    font-family: "Fraunces", Georgia, serif;
+    font-weight: 500;
+    font-size: 0.98rem;
+    color: var(--ink);
+    line-height: 1.35;
+    margin-bottom: 0.4rem;
+    text-wrap: balance;
+  }
+
+  .tooltip .t-meta {
+    color: var(--muted);
+    display: flex;
+    gap: 0.7rem;
+    flex-wrap: wrap;
+  }
+
+  .tooltip .t-meta span b {
+    color: var(--ink);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tooltip .t-hint {
+    margin-top: 0.4rem;
+    color: var(--muted-dim);
+    font-size: 0.68rem;
+  }
+
+  footer.credit {
+    position: absolute;
+    bottom: 1.75rem;
+    right: 1.75rem;
+    font-size: 0.65rem;
+    color: var(--muted-dim);
+    letter-spacing: 0.02em;
+    text-align: right;
+    line-height: 1.6;
+  }
+
+  footer.credit a { color: var(--muted); }
+
+  @media (max-width: 640px) {
+    header.hud { flex-direction: column; gap: 0.75rem; }
+    .hud-stats { text-align: left; }
+    .legend { min-width: 12rem; left: 1rem; bottom: 1rem; }
+    footer.credit { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="stage">
+  <canvas id="cv"></canvas>
+
+  <header class="hud">
+    <div class="hud-title">
+      <h1>Front Page Topology</h1>
+      <div class="sub">89 stories from the current top of Hacker News, laid out by title meaning &mdash; a 768&#8209;dim mpnet sentence embedding of each title, reduced with t&#8209;SNE. Dot size = points. Proximity = semantic closeness, not literal agreement.</div>
+    </div>
+    <div class="hud-stats" id="hudStats"></div>
+  </header>
+
+  <div class="legend" id="legend">
+    <div class="legend-title">Area of the site</div>
+  </div>
+
+  <div class="tooltip" id="tooltip"></div>
+
+  <footer class="credit">
+    hn.algolia.com &middot; hacker-news.firebaseio.com<br>
+    <a href="https://news.ycombinator.com/" target="_blank" rel="noopener">news.ycombinator.com</a>
+  </footer>
+</div>
+
+<script>
+  const DATA = {"stories":[{"title":"Nvidia agrees to acquire Hugging Face for $13B","url":"https://www.businessinsider.com/nvidia-in-talks-to-buy-hugging-face-13-billion-dollars-2026-8","hn_id":49458161,"score":1870,"comments":868,"domain":"businessinsider.com","x":7.289320945739746,"y":-25.914669036865234,"category":"ai_industry"},{"title":"GLM-5.3-Flash","url":"https://z.ai/blog/glm-5.3-flash","hn_id":49449507,"score":1105,"comments":557,"domain":"z.ai","x":-15.874900817871094,"y":23.247005462646484,"category":"ai_models"},{"title":"AWS Acquires DuckLabs","url":"https://ducklabs.com/news/2026/08/26/ducklabs-to-join-aws","hn_id":49448321,"score":1085,"comments":314,"domain":"ducklabs.com","x":5.3408613204956055,"y":-22.66392707824707,"category":"ai_industry"},{"title":"CEO fired developers to make room for AI. Developers create open source AI CEO","url":"https://github.com/SenteLabsAI/OpenExecutive","hn_id":49458418,"score":961,"comments":655,"domain":"github.com","x":3.2302467823028564,"y":-21.501924514770508,"category":"ai_industry"},{"title":"U.S. State Department pauses immigrant visa applications","url":"https://www.wsj.com/politics/policy/u-s-state-department-pauses-immigrant-visa-applications-25b31b23","hn_id":49452709,"score":802,"comments":1331,"domain":"wsj.com","x":21.602210998535156,"y":-17.105175018310547,"category":"politics"},{"title":"Qwen3.8-Flash-Next","url":"https://qwen.ai/blog?id=qwen3.8-flash-next","hn_id":49448210,"score":692,"comments":232,"domain":"qwen.ai","x":-16.67902183532715,"y":23.900741577148438,"category":"ai_models"},{"title":"Saving 100 terabytes of memory by optimizing 1.1.1.1's DNS cache","url":"https://blog.cloudflare.com/dns-cache-memory-optimization-1111/","hn_id":49468083,"score":660,"comments":198,"domain":"blog.cloudflare.com","x":-17.20254898071289,"y":1.1264420747756958,"category":"dev_tools"},{"title":"Tailcat \u2013 Like netcat, but over Tailscale\u2019s data plane","url":"https://github.com/tailscale/tailcat","hn_id":49452990,"score":649,"comments":124,"domain":"github.com","x":-17.45585823059082,"y":1.8912134170532227,"category":"dev_tools"},{"title":"Microduck","url":"https://pollen-robotics.com/microduck/","hn_id":49462763,"score":600,"comments":204,"domain":"pollen-robotics.com","x":-9.697717666625977,"y":21.044517517089844,"category":"hardware"},{"title":"Small Models Have Arrived","url":"https://calv.info/small-models-have-arrived","hn_id":49466917,"score":581,"comments":266,"domain":"calv.info","x":-12.521954536437988,"y":17.071603775024414,"category":"ai_models"},{"title":"507 Mechanical Movements","url":"https://507movements.com/","hn_id":49465169,"score":544,"comments":70,"domain":"507movements.com","x":12.9757080078125,"y":24.05733871459961,"category":"culture"},{"title":"Mechanical Turk shutting down September 30","url":"https://www.mturk.com/","hn_id":49457545,"score":523,"comments":161,"domain":"mturk.com","x":20.837989807128906,"y":-15.03307819366455,"category":"business"},{"title":"Trade (and Tariffs)","url":"https://xkcd.com/3290/","hn_id":49464896,"score":498,"comments":242,"domain":"xkcd.com","x":25.386554718017578,"y":-10.780488967895508,"category":"business"},{"title":"RAG Is Simpler Than You Think","url":"https://www.lighthousenewsletter.com/p/rag-is-simpler-than-you-think","hn_id":49445727,"score":492,"comments":204,"domain":"lighthousenewsletter.com","x":-14.975665092468262,"y":8.728862762451172,"category":"ai_models"},{"title":"An ongoing 3D-printer AGPL violation","url":"https://lwn.net/SubscriberLink/1089390/46116614cc74b814/","hn_id":49452980,"score":479,"comments":219,"domain":"lwn.net","x":-0.680760383605957,"y":-13.425251007080078,"category":"dev_tools"},{"title":"Tell HN: PayPal blocks GrapheneOS","url":null,"hn_id":49462253,"score":475,"comments":305,"domain":"news.ycombinator.com (text post)","x":-3.2230677604675293,"y":-11.872936248779297,"category":"dev_tools"},{"title":"Show HN: The load-bearing vocabulary of Claude","url":"https://louisabraham.github.io/load-bearing/","hn_id":49461817,"score":439,"comments":207,"domain":"louisabraham.github.io","x":-1.2316207885742188,"y":17.68067741394043,"category":"ai_models"},{"title":"Asahi Linux Progress Report: Linux 7.2","url":"https://asahilinux.org/2026/08/progress-report-7-2/","hn_id":49456851,"score":400,"comments":229,"domain":"asahilinux.org","x":-12.348073959350586,"y":5.049466133117676,"category":"dev_tools"},{"title":"The turbulent AI era is here","url":"https://www.gatesnotes.com/a-turbulent-ai-era-and-critical-choices-to-make","hn_id":49451313,"score":358,"comments":361,"domain":"gatesnotes.com","x":-1.0068128108978271,"y":-20.22243309020996,"category":"ai_industry"},{"title":"Zohran and the Short Link","url":"https://iamwillwang.com/notes/zohran-and-the-short-link/","hn_id":49457512,"score":297,"comments":197,"domain":"iamwillwang.com","x":19.77599334716797,"y":-6.071046829223633,"category":"politics"},{"title":"The turbulent AI era is here","url":"https://www.gatesnotes.com/work/make-ai-work-for-everyone/reader/a-turbulent-ai-era-and-critical-choices-to-make?WT.mc_id=20260826_ai-overture-2026-med-med","hn_id":49447057,"score":263,"comments":517,"domain":"gatesnotes.com","x":-0.6973416805267334,"y":-20.889833450317383,"category":"ai_industry"},{"title":"Kusama Yayoi has died","url":"https://www.nytimes.com/2026/08/26/arts/yayoi-kusama-dead.html","hn_id":49458709,"score":262,"comments":31,"domain":"nytimes.com","x":12.214482307434082,"y":10.161581039428711,"category":"culture"},{"title":"GitHub Outage Tracker: Is GitHub Cooked?","url":"https://isgithubcooked.com/","hn_id":49454728,"score":257,"comments":183,"domain":"isgithubcooked.com","x":0.9929943084716797,"y":-2.2532737255096436,"category":"dev_tools"},{"title":"It\u2019s so hard to finish an idea that is not yours and is just suggested by AI","url":"https://www.ssp.sh/brain/using-obsidian-with-ai/","hn_id":49450898,"score":251,"comments":171,"domain":"ssp.sh","x":1.1818084716796875,"y":-21.98798942565918,"category":"ai_industry"},{"title":"Gemini-3.5-Transcribe","url":"https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-3-5-transcribe/","hn_id":49468818,"score":232,"comments":70,"domain":"blog.google","x":-16.665302276611328,"y":25.78550148010254,"category":"ai_models"},{"title":"Suica, Japan's First IC Transit Card","url":"https://www.tokyodev.com/articles/the-story-of-suica","hn_id":49466894,"score":225,"comments":196,"domain":"tokyodev.com","x":11.392380714416504,"y":17.550878524780273,"category":"culture"},{"title":"Judge Rules Trump Administration\u2019s Blacklisting of Anthropic Was Illegal","url":"https://www.nytimes.com/2026/08/27/technology/anthropic-government-blacklisting-ruling.html","hn_id":49473522,"score":225,"comments":99,"domain":"nytimes.com","x":12.309521675109863,"y":-23.145246505737305,"category":"ai_industry"},{"title":"The Tariff Cost: analysis of the costs to Americans from new tariffs on Canada","url":"https://thetariffcost.com/","hn_id":49453161,"score":223,"comments":285,"domain":"thetariffcost.com","x":25.595211029052734,"y":-11.467626571655273,"category":"business"},{"title":"Gemini Omni 1.1 Flash","url":"https://blog.google/innovation-and-ai/technology/developers-tools/build-with-gemini-omni-1-1-flash/","hn_id":49467922,"score":221,"comments":156,"domain":"blog.google","x":-16.291824340820312,"y":24.668245315551758,"category":"ai_models"},{"title":"Decompiling a Nintendo 64 game in 84 days","url":"https://blog.chrislewis.au/decompiling-a-nintendo-64-game-in-84-days/","hn_id":49466006,"score":214,"comments":130,"domain":"blog.chrislewis.au","x":-8.266847610473633,"y":12.825468063354492,"category":"dev_tools"},{"title":"We found a division by zero bug in FFmpeg with a vibecoded fuzzer","url":"https://code.ffmpeg.org/FFmpeg/FFmpeg/issues/24290","hn_id":49468642,"score":207,"comments":160,"domain":"code.ffmpeg.org","x":-8.31440258026123,"y":10.005828857421875,"category":"dev_tools"},{"title":"VMs won't contain cyber-capable agents","url":"https://blog.trailofbits.com/2026/08/26/vms-wont-contain-cyber-capable-agents/","hn_id":49450188,"score":180,"comments":137,"domain":"blog.trailofbits.com","x":-12.24448299407959,"y":2.8641061782836914,"category":"ai_models"},{"title":"Two German airport workers die of malaria after 'mosquito arrives on plane'","url":"https://www.bbc.com/news/articles/cz6zwgg9y8go","hn_id":49468315,"score":174,"comments":98,"domain":"bbc.com","x":7.419642448425293,"y":-3.2755813598632812,"category":"science"},{"title":"Emacs 31: An unofficial guide to Markdown-ts-mode","url":"https://rahuljuliato.com/posts/markdown-ts-mode-emacs-31","hn_id":49464543,"score":170,"comments":68,"domain":"rahuljuliato.com","x":-15.317756652832031,"y":-7.067798137664795,"category":"dev_tools"},{"title":"11,000-year-old sculpture of man riding a leopard found in Turkey","url":"https://www.thehistoryblog.com/archives/76809","hn_id":49448665,"score":158,"comments":116,"domain":"thehistoryblog.com","x":7.835667610168457,"y":24.575973510742188,"category":"culture"},{"title":"Show HN: We built open OpenRouter that turns usage into a better model","url":"https://github.com/experientiallabs/experiential","hn_id":49471407,"score":157,"comments":26,"domain":"github.com","x":-3.026188850402832,"y":15.54516315460205,"category":"ai_models"},{"title":"Aphantasia Beginner's Guide","url":"https://aphantasia.com/guide","hn_id":49464414,"score":153,"comments":373,"domain":"aphantasia.com","x":-4.971596717834473,"y":-12.990830421447754,"category":"science"},{"title":"Access to Urban Woodlands Linked with Lower Use of Antidepressants","url":"https://e360.yale.edu/digest/scotland-woodlands-antidepressants","hn_id":49449128,"score":136,"comments":16,"domain":"e360.yale.edu","x":-8.228723526000977,"y":-24.883312225341797,"category":"science"},{"title":"Afterglow: Run classic After Dark screen savers on modern macOS","url":"https://morphing.cloud/afterglow/","hn_id":49457722,"score":135,"comments":37,"domain":"morphing.cloud","x":0.6572971343994141,"y":30.448909759521484,"category":"culture"},{"title":"CoMaps integration with the wider FLOSS ecosystem","url":"https://www.comaps.app/news/2026-08-23/comaps-integration-with-the-wider-floss-ecosystem/","hn_id":49464637,"score":134,"comments":31,"domain":"comaps.app","x":-14.255491256713867,"y":2.893864631652832,"category":"dev_tools"},{"title":"Show HN: OpenTIE and OpenXWA, Modern Ports of Tie Fighter and X-Wing Alliance","url":"https://github.com/elyosh/OpenTIE/","hn_id":49471965,"score":133,"comments":29,"domain":"github.com","x":11.033722877502441,"y":19.42133140563965,"category":"culture"},{"title":"MIT's Ad Hoc Committee on AI Use in Teaching, Learning, and Research Training","url":"https://aiandeducation.mit.edu/report/","hn_id":49464314,"score":127,"comments":73,"domain":"aiandeducation.mit.edu","x":-0.6673023700714111,"y":-18.230392456054688,"category":"ai_industry"},{"title":"Harness Engineering","url":"https://Habitat-Thinking.github.io/ai-literacy-superpowers/plugins/ai-literacy-superpowers/explanation/harness-engineering/","hn_id":49464970,"score":120,"comments":42,"domain":"Habitat-Thinking.github.io","x":-6.851014614105225,"y":18.145296096801758,"category":"ai_models"},{"title":"$900M paid out to end wind farm project going to firm run by Mar-a-Lago neighbor","url":"https://www.independent.co.uk/news/world/americas/us-politics/trump-windfarm-money-neighbors-florida-b3040628.html","hn_id":49470996,"score":119,"comments":25,"domain":"independent.co.uk","x":18.031261444091797,"y":-19.99423599243164,"category":"politics"},{"title":"M5Stack Launches PaperMono","url":"https://shop.m5stack.com/blogs/news/m5stack-launches-papermono-a-compact-e-ink-development-terminal-for-connected-projects","hn_id":49468593,"score":117,"comments":43,"domain":"shop.m5stack.com","x":-9.832220077514648,"y":21.830163955688477,"category":"hardware"},{"title":"Please stop flooding our projects with AI slop to furnish your CV","url":"https://neilalexander.dev/2026/06/30/flooding-contributions","hn_id":49474143,"score":115,"comments":52,"domain":"neilalexander.dev","x":1.8710381984710693,"y":-21.39495086669922,"category":"ai_industry"},{"title":"Show HN: Voronoi Go","url":"https://voronoigo.com/","hn_id":49468816,"score":115,"comments":15,"domain":"voronoigo.com","x":-2.65570068359375,"y":5.520898342132568,"category":"dev_tools"},{"title":"Launching Route 53 Files","url":"https://www.daemonology.net/blog/2026-08-27-Launching-Route-53-Files.html","hn_id":49465732,"score":108,"comments":38,"domain":"daemonology.net","x":-18.314849853515625,"y":0.1976085901260376,"category":"dev_tools"},{"title":"Previewing the Model Hardware Standard","url":"https://www.anthropic.com/news/model-hardware-standard-research-preview","hn_id":49468834,"score":107,"comments":35,"domain":"anthropic.com","x":-12.701851844787598,"y":15.453020095825195,"category":"ai_models"},{"title":"A curmudgeon tries a language server","url":"https://entropicthoughts.com/curmudgeon-tries-language-server","hn_id":49448150,"score":102,"comments":73,"domain":"entropicthoughts.com","x":2.783845901489258,"y":6.252523422241211,"category":"dev_tools"},{"title":"Humanity has the debate about AI consciousness backwards","url":"https://economist.com/by-invitation/2026/08/20/humanity-has-the-debate-about-ai-consciousness-backwards","hn_id":49458875,"score":97,"comments":308,"domain":"economist.com","x":0.20312905311584473,"y":-20.099061965942383,"category":"ai_industry"},{"title":"Engineered yeast for converting plastic and biomass compounds to food additives","url":"https://acs.digitellinc.com/live/37/session/586399","hn_id":49466622,"score":96,"comments":70,"domain":"acs.digitellinc.com","x":3.6302199363708496,"y":-25.6890869140625,"category":"science"},{"title":"The mechanics of the Nepali flash flood","url":"https://www.economist.com/science-and-technology/2026/08/27/the-terrifying-mechanics-of-the-nepali-flash-flood","hn_id":49466188,"score":96,"comments":57,"domain":"economist.com","x":-13.543657302856445,"y":-1.4299583435058594,"category":"science"},{"title":"Autism mutations drive neurodevelopmental pathology","url":"https://www.science.org/doi/10.1126/science.ady4523","hn_id":49469098,"score":94,"comments":154,"domain":"science.org","x":6.937770843505859,"y":-20.257131576538086,"category":"science"},{"title":"Stripe said to abandon $50B pursuit of PayPal","url":"https://www.bloomberg.com/news/articles/2026-08-28/advent-stripe-consortium-is-said-to-drop-pursuit-of-paypal","hn_id":49473483,"score":93,"comments":42,"domain":"bloomberg.com","x":16.57170295715332,"y":-23.770633697509766,"category":"business"},{"title":"Laion Big Video Dataset","url":"https://projects.laion.ai/bvd/","hn_id":49458478,"score":87,"comments":23,"domain":"projects.laion.ai","x":-10.392304420471191,"y":11.399032592773438,"category":"ai_models"},{"title":"Doctors are finally learning to manage antidepressant withdrawal","url":"https://www.newscientist.com/article/2584861-antidepressant-withdrawal-symptoms-are-prompting-a-radical-rethink-of-how-we-treat-depression/","hn_id":49472090,"score":79,"comments":81,"domain":"newscientist.com","x":-7.520069122314453,"y":-24.879234313964844,"category":"science"},{"title":"AI Engineer Notebooks \u2013 free, framework-free RAG/agents/evals on Colab","url":"https://github.com/calmrocks/ai-engineer-notebooks","hn_id":49471714,"score":79,"comments":9,"domain":"github.com","x":-13.135029792785645,"y":8.775748252868652,"category":"ai_models"},{"title":"USDA recalls 30k pounds of Argentine beef sold in Texas and Florida","url":"https://cbsaustin.com/news/local/usda-recalls-30000-pounds-of-argentine-beef-sold-in-texas-and-florida","hn_id":49473536,"score":75,"comments":38,"domain":"cbsaustin.com","x":22.4865779876709,"y":-15.937514305114746,"category":"business"},{"title":"Show HN: My Claude quota ran out in 10 minutes, so I made a tool to find out why","url":"https://github.com/kelviq/tare","hn_id":49467551,"score":75,"comments":55,"domain":"github.com","x":-0.19437599182128906,"y":6.691733360290527,"category":"dev_tools"},{"title":"Select * from Internet.blogposts","url":"https://pfrazee.leaflet.pub/3mu3p2smmis22","hn_id":49472161,"score":71,"comments":32,"domain":"pfrazee.leaflet.pub","x":-15.552732467651367,"y":-8.980253219604492,"category":"dev_tools"},{"title":"Terminal-Bench-Science: Evaluating AI agents on scientific research workflows","url":"https://www.terminal-bench-science.ai/announcement","hn_id":49472820,"score":63,"comments":16,"domain":"terminal-bench-science.ai","x":-12.840410232543945,"y":7.6683735847473145,"category":"ai_models"},{"title":"Launch HN: Risklytics (YC S26) \u2013 Insurance brokerage for frontier tech companies","url":"https://www.risklytics.ai/","hn_id":49451495,"score":53,"comments":23,"domain":"risklytics.ai","x":5.671408653259277,"y":-18.675861358642578,"category":"ai_industry"},{"title":"Launch HN: Salem Robotics (YC S26) \u2013 Software for industrial inspection robots","url":null,"hn_id":49466715,"score":44,"comments":27,"domain":"news.ycombinator.com (text post)","x":-3.2755038738250732,"y":13.109529495239258,"category":"hardware"},{"title":"Show HN: Restoredrill \u2013 proves your Postgres backups restore","url":"https://github.com/ahmadpiran/restoredrill","hn_id":49465291,"score":44,"comments":21,"domain":"github.com","x":-1.3124566078186035,"y":7.429433345794678,"category":"dev_tools"},{"title":"Markdown Database Pattern","url":"https://wayofmarkdown.com/markdown-database","hn_id":49466988,"score":42,"comments":14,"domain":"wayofmarkdown.com","x":-15.473762512207031,"y":-7.816842555999756,"category":"dev_tools"},{"title":"Grand Theft Auto VI: An Extended Look [video]","url":"https://www.youtube.com/watch?v=tJbzMqJGH4k","hn_id":49473230,"score":39,"comments":24,"domain":"youtube.com","x":5.502257347106934,"y":26.6387939453125,"category":"culture"},{"title":"Tmp.0ut Volume 5","url":"https://tmpout.sh/5/","hn_id":49465158,"score":38,"comments":2,"domain":"tmpout.sh","x":-9.76073169708252,"y":12.654914855957031,"category":"dev_tools"},{"title":"Show HN: RealDiff \u2013 runtime behavior diffing for pull requests (six languages)","url":"https://github.com/issacnitin/RealDiff","hn_id":49464459,"score":38,"comments":8,"domain":"github.com","x":1.0568742752075195,"y":-1.3178374767303467,"category":"dev_tools"},{"title":"Buried in Meta's $18B settlement is a legal pass on kids' data","url":"https://techcrunch.com/2026/08/27/buried-in-metas-18b-settlement-is-a-legal-pass-on-kids-data/","hn_id":49471929,"score":36,"comments":4,"domain":"techcrunch.com","x":15.63618278503418,"y":-20.593286514282227,"category":"politics"},{"title":"Alphabet stock sheds $700B as AI bills climb","url":"https://www.semafor.com/article/08/27/2026/alphabet-stock-sheds-700b-as-ai-bills-climb","hn_id":49473629,"score":32,"comments":4,"domain":"semafor.com","x":4.399096965789795,"y":-22.445459365844727,"category":"ai_industry"},{"title":"Show HN: A lightweight, stateless database for agent memory","url":"https://polign.com/blog-edge-agent-memory","hn_id":49450816,"score":30,"comments":11,"domain":"polign.com","x":-11.124532699584961,"y":0.1011817455291748,"category":"dev_tools"},{"title":"CMS with AI, Not AI CMS: Wagtail 8.0's New API","url":"https://wagtail.org/blog/cms-with-ai-not-ai-cms-wagtail-80s-new-api/","hn_id":49467481,"score":27,"comments":9,"domain":"wagtail.org","x":-11.688863754272461,"y":-5.4678754806518555,"category":"dev_tools"},{"title":"French CII's Mitra-15 in SIMH. Work in Progress","url":"https://github.com/JPLeRouzic/Mitra-15-for-SIMH","hn_id":49465464,"score":26,"comments":3,"domain":"github.com","x":-9.05088996887207,"y":5.1505656242370605,"category":"dev_tools"},{"title":"Why HPSC Is a Big Deal for Space Exploration","url":"https://www.windriver.com/blog/Why-HPSC-Is-a-Big-Deal-for-Space-Exploration","hn_id":49466989,"score":26,"comments":8,"domain":"windriver.com","x":-2.7401599884033203,"y":13.901522636413574,"category":"hardware"},{"title":"Bootstrappable Builds: How and Why","url":"https://lwn.net/Articles/1088279/","hn_id":49473868,"score":24,"comments":4,"domain":"lwn.net","x":-13.740819931030273,"y":3.8948380947113037,"category":"dev_tools"},{"title":"Writing for Developers Book","url":"https://github.com/scynthiadunlop/WritingForDevelopersBook","hn_id":49467344,"score":21,"comments":0,"domain":"github.com","x":-6.443004131317139,"y":-3.4412832260131836,"category":"dev_tools"},{"title":"The \"I don't know, Claude wrote this\" pandemic","url":"https://www.manager.dev/newsletter/the-i-don-t-know-claude-wrote-this-pandemic","hn_id":49473184,"score":21,"comments":2,"domain":"manager.dev","x":11.401433944702148,"y":-7.867522239685059,"category":"ai_industry"},{"title":"My Business Is Dying","url":"https://bankstatementconverter.com/blog/posts/2026-08-28-business-is-dying/","hn_id":49474776,"score":16,"comments":2,"domain":"bankstatementconverter.com","x":18.884763717651367,"y":-14.833719253540039,"category":"business"},{"title":"Are Vandals Winning the War on Flock Cameras? [video]","url":"https://www.youtube.com/shorts/SVUfvXqakEI","hn_id":49473279,"score":15,"comments":1,"domain":"youtube.com","x":12.656400680541992,"y":0.34992122650146484,"category":"politics"},{"title":"Gemma 4 E2B inference in 700 lines of C","url":"https://github.com/ryanssenn/gemma4.c","hn_id":49468286,"score":15,"comments":0,"domain":"github.com","x":-10.781379699707031,"y":13.695924758911133,"category":"ai_models"},{"title":"Show HN: IndexFlow \u2013 Open-source indexing infrastructure built with Rust","url":"https://github.com/IndexFlowing/IndexFlow-core","hn_id":49473767,"score":12,"comments":5,"domain":"github.com","x":-14.448928833007812,"y":1.5537049770355225,"category":"dev_tools"},{"title":"Why Are Rivers So Mathematical?","url":"https://www.quantamagazine.org/why-are-rivers-so-mathematical-20260810/","hn_id":49471950,"score":11,"comments":0,"domain":"quantamagazine.org","x":-13.621170043945312,"y":-2.1730871200561523,"category":"science"},{"title":"Dyna-2: A 1M-Hour Scaling Law for World-Action Models","url":"https://www.dyna.co/dyna-2","hn_id":49467234,"score":11,"comments":0,"domain":"dyna.co","x":-11.649767875671387,"y":10.67885684967041,"category":"ai_models"},{"title":"Rubio Uses Terrorism Law to Ban Secure Email Service","url":"https://reason.com/2026/08/27/rubio-uses-terrorism-law-to-ban-secure-email-service/","hn_id":49474621,"score":10,"comments":1,"domain":"reason.com","x":23.274362564086914,"y":-17.449277877807617,"category":"politics"},{"title":"Intel previews future instruction-set documentaton","url":"https://intel.github.io/SDM/announcement/2026/08/20/announce-preview.html","hn_id":49471695,"score":10,"comments":0,"domain":"intel.github.io","x":-10.001945495605469,"y":16.141735076904297,"category":"hardware"},{"title":"WindFoil \u2013 algorithm for computing winding and anti-aliasing of 2D vector shapes","url":"https://github.com/texel-org/windfoil","hn_id":49473043,"score":6,"comments":1,"domain":"github.com","x":-6.012166976928711,"y":7.449511528015137,"category":"dev_tools"},{"title":"SK Hynix CEO: Memory Shortage to Persist Through the End of 2030","url":"https://www.newsis.com/view/NISX20260828_0003766114","hn_id":49471344,"score":6,"comments":1,"domain":"newsis.com","x":8.719551086425781,"y":-8.9306640625,"category":"business"},{"title":"US corporate profits surge to record as worker payouts wilt","url":"https://www.ft.com/content/dedd5e48-2825-4218-a8bd-16df80fe761d","hn_id":49474822,"score":6,"comments":0,"domain":"ft.com","x":16.346511840820312,"y":-15.988275527954102,"category":"business"}]};
+
+  const CATEGORY_META = {
+    ai_models:   { label: "AI models & research", color: "var(--c-ai_models)" },
+    ai_industry: { label: "AI industry & business", color: "var(--c-ai_industry)" },
+    dev_tools:   { label: "Dev tools & Show HN", color: "var(--c-dev_tools)" },
+    business:    { label: "Business & economy", color: "var(--c-business)" },
+    science:     { label: "Science & health", color: "var(--c-science)" },
+    culture:     { label: "Culture & history", color: "var(--c-culture)" },
+    politics:    { label: "Politics & policy", color: "var(--c-politics)" },
+    hardware:    { label: "Hardware & robotics", color: "var(--c-hardware)" },
+  };
+
+  const root = getComputedStyle(document.documentElement);
+  function resolveColor(v) {
+    if (v.startsWith("var(")) {
+      const name = v.slice(4, -1);
+      return root.getPropertyValue(name).trim();
+    }
+    return v;
+  }
+  for (const k in CATEGORY_META) CATEGORY_META[k].hex = resolveColor(CATEGORY_META[k].color);
+
+  const stories = DATA.stories;
+
+  const xs = stories.map(s => s.x), ys = stories.map(s => s.y);
+  const xMin = Math.min(...xs), xMax = Math.max(...xs);
+  const yMin = Math.min(...ys), yMax = Math.max(...ys);
+  const scoreMax = Math.max(...stories.map(s => s.score));
+
+  const canvas = document.getElementById("cv");
+  const ctx = canvas.getContext("2d");
+  const tooltip = document.getElementById("tooltip");
+  const stage = document.querySelector(".stage");
+
+  let W = 0, H = 0, DPR = 1;
+  const PAD = 70;
+
+  function resize() {
+    const rect = stage.getBoundingClientRect();
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = rect.width;
+    H = rect.height;
+    canvas.width = W * DPR;
+    canvas.height = H * DPR;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    layout();
+    draw();
+  }
+
+  function project(x, y) {
+    const px = PAD + (x - xMin) / (xMax - xMin || 1) * (W - PAD * 2);
+    const py = PAD + (1 - (y - yMin) / (yMax - yMin || 1)) * (H - PAD * 2);
+    return [px, py];
+  }
+
+  function radiusFor(score) {
+    const t = Math.sqrt(Math.max(score, 1) / scoreMax);
+    return 2.6 + t * 11;
+  }
+
+  let points = [];
+  function layout() {
+    points = stories.map(s => {
+      const [px, py] = project(s.x, s.y);
+      return { s, px, py, r: radiusFor(s.score) };
+    });
+  }
+
+  const activeCategories = new Set(Object.keys(CATEGORY_META));
+  let hovered = null;
+
+  function drawGrid() {
+    ctx.save();
+    ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--grid").trim();
+    ctx.lineWidth = 1;
+    const step = 64;
+    for (let x = PAD % step; x < W; x += step) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+    }
+    for (let y = PAD % step; y < H; y += step) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    drawGrid();
+
+    for (const p of points) {
+      const active = activeCategories.has(p.s.category);
+      const meta = CATEGORY_META[p.s.category];
+      const isHover = hovered === p;
+
+      ctx.beginPath();
+      ctx.arc(p.px, p.py, p.r, 0, Math.PI * 2);
+
+      if (!active) {
+        ctx.fillStyle = "rgba(255,255,255,0.035)";
+        ctx.fill();
+        continue;
+      }
+
+      ctx.globalAlpha = isHover ? 1 : 0.86;
+      ctx.fillStyle = meta.hex;
+      ctx.fill();
+
+      if (isHover) {
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(p.px, p.py, p.r + 6, 0, Math.PI * 2);
+        ctx.strokeStyle = meta.hex;
+        ctx.globalAlpha = 0.5;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  function pointAt(mx, my) {
+    let best = null, bestD = Infinity;
+    for (const p of points) {
+      if (!activeCategories.has(p.s.category)) continue;
+      const dx = p.px - mx, dy = p.py - my;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      if (d <= p.r + 5 && d < bestD) { best = p; bestD = d; }
+    }
+    return best;
+  }
+
+  canvas.addEventListener("mousemove", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    const hit = pointAt(mx, my);
+    if (hit !== hovered) {
+      hovered = hit;
+      draw();
+    }
+    if (hit) {
+      const meta = CATEGORY_META[hit.s.category];
+      tooltip.innerHTML = `
+        <div class="t-cat" style="color:${meta.hex}">${meta.label}</div>
+        <div class="t-title">${escapeHtml(hit.s.title)}</div>
+        <div class="t-meta">
+          <span><b>${hit.s.score}</b> pts</span>
+          <span><b>${hit.s.comments}</b> comments</span>
+          <span>${escapeHtml(hit.s.domain)}</span>
+        </div>
+        <div class="t-hint">click to open discussion &rarr;</div>
+      `;
+      const tw = tooltip.offsetWidth || 320;
+      const th = tooltip.offsetHeight || 90;
+      let left = e.clientX + 16;
+      let top = e.clientY + 16;
+      if (left + tw > window.innerWidth - 12) left = e.clientX - tw - 16;
+      if (top + th > window.innerHeight - 12) top = e.clientY - th - 16;
+      tooltip.style.left = left + "px";
+      tooltip.style.top = top + "px";
+      tooltip.classList.add("visible");
+      canvas.style.cursor = "pointer";
+    } else {
+      tooltip.classList.remove("visible");
+      canvas.style.cursor = "crosshair";
+    }
+  });
+
+  canvas.addEventListener("mouseleave", () => {
+    hovered = null;
+    tooltip.classList.remove("visible");
+    draw();
+  });
+
+  canvas.addEventListener("click", () => {
+    if (hovered) {
+      window.open(`https://news.ycombinator.com/item?id=${hovered.s.hn_id}`, "_blank", "noopener");
+    }
+  });
+
+  function escapeHtml(str) {
+    const div = document.createElement("div");
+    div.textContent = str;
+    return div.innerHTML;
+  }
+
+  function buildLegend() {
+    const legend = document.getElementById("legend");
+    const counts = {};
+    for (const s of stories) counts[s.category] = (counts[s.category] || 0) + 1;
+
+    const order = Object.keys(CATEGORY_META).sort((a, b) => (counts[b] || 0) - (counts[a] || 0));
+    for (const key of order) {
+      const meta = CATEGORY_META[key];
+      const btn = document.createElement("button");
+      btn.className = "legend-item";
+      btn.innerHTML = `
+        <span class="legend-swatch" style="background:${meta.hex}"></span>
+        <span>${meta.label}</span>
+        <span class="legend-count">${counts[key] || 0}</span>
+      `;
+      btn.addEventListener("click", () => {
+        if (activeCategories.has(key)) {
+          activeCategories.delete(key);
+          btn.classList.add("dim");
+        } else {
+          activeCategories.add(key);
+          btn.classList.remove("dim");
+        }
+        draw();
+      });
+      legend.appendChild(btn);
+    }
+    const hint = document.createElement("div");
+    hint.className = "legend-hint";
+    hint.textContent = "Click a category to hide it. Hover a dot for detail, click to open the discussion.";
+    legend.appendChild(hint);
+  }
+
+  function buildStats() {
+    const el = document.getElementById("hudStats");
+    const totalPoints = stories.reduce((a, s) => a + s.score, 0);
+    const totalComments = stories.reduce((a, s) => a + s.comments, 0);
+    el.innerHTML = `
+      <span><b>${stories.length}</b> stories</span><br>
+      <span><b>${totalPoints.toLocaleString()}</b> combined points</span><br>
+      <span><b>${totalComments.toLocaleString()}</b> combined comments</span>
+    `;
+  }
+
+  buildLegend();
+  buildStats();
+  window.addEventListener("resize", resize);
+  resize();
+</script>
+</body>
+</html>
